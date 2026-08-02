@@ -28,7 +28,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -189,10 +188,11 @@ public class GenerateTaskService {
                     + requestCount + " 题；全覆盖=" + fullCoverage + "）");
 
             List<GeneratedQuestionDto> collected = new ArrayList<>();
-            Set<String> seen = new LinkedHashSet<>();
+            Set<String> fingerprints = QuestionDeduplicator.emptyFingerprintSet();
             TokenUsage totalUsage = new TokenUsage();
             int apiCalls = 0;
             int successChunks = 0;
+            int skippedDup = 0;
 
             for (int i = 0; i < processChunks.size(); i++) {
                 int need = alloc[i];
@@ -209,16 +209,17 @@ public class GenerateTaskService {
                     bumpUsage(taskId, apiCalls, totalUsage);
                     int added = 0;
                     for (GeneratedQuestionDto q : part.getQuestions()) {
-                        String key = q.getContent().replaceAll("\\s+", "");
-                        if (seen.add(key)) {
-                            collected.add(q);
+                        if (QuestionDeduplicator.tryAdd(q, fingerprints, collected)) {
                             added++;
+                        } else {
+                            skippedDup++;
                         }
                     }
                     successChunks++;
                     long segTokens = part.getUsage() == null ? 0 : part.getUsage().getTotalTokens();
-                    appendLog(taskId, "分段 " + (i + 1) + " 完成，新增 " + added + " 题，本段 Token "
-                            + segTokens + "，累计题 " + collected.size()
+                    appendLog(taskId, "分段 " + (i + 1) + " 完成，新增 " + added + " 题"
+                            + (skippedDup > 0 ? "（累计去重 " + skippedDup + "）" : "")
+                            + "，本段 Token " + segTokens + "，累计题 " + collected.size()
                             + " / Token " + totalUsage.getTotalTokens());
                 } catch (Exception e) {
                     apiCalls++;
@@ -235,8 +236,9 @@ public class GenerateTaskService {
 
             String note = "异步全覆盖：原文 " + allChunks.size() + " 段，实际处理 "
                     + processChunks.size() + " 段（成功 " + successChunks + "），API 调用 "
-                    + apiCalls + " 次，生成 " + collected.size() + " 题，合计 Token "
-                    + totalUsage.getTotalTokens()
+                    + apiCalls + " 次，生成 " + collected.size() + " 题"
+                    + (skippedDup > 0 ? "（去重跳过 " + skippedDup + "）" : "")
+                    + "，合计 Token " + totalUsage.getTotalTokens()
                     + "（prompt " + totalUsage.getPromptTokens()
                     + " + completion " + totalUsage.getCompletionTokens() + "）"
                     + (truncated ? "；正文曾截断" : "") + "。";

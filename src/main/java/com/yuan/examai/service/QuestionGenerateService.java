@@ -117,7 +117,7 @@ public class QuestionGenerateService {
                                                         String tag,
                                                         int totalCount) {
         List<GeneratedQuestionDto> collected = new ArrayList<>();
-        Set<String> seenContents = new LinkedHashSet<>();
+        Set<String> fingerprints = QuestionDeduplicator.emptyFingerprintSet();
         Exception last = null;
 
         for (int i = 0; i < plan.chunks.size(); i++) {
@@ -129,11 +129,9 @@ public class QuestionGenerateService {
                 ChunkGenerateResult part = generateExactCount(
                         plan.chunks.get(i), need, allowed, score, tag, collected, true);
                 for (GeneratedQuestionDto q : part.getQuestions()) {
-                    String key = q.getContent().replaceAll("\\s+", "");
-                    if (!seenContents.add(key)) {
+                    if (!QuestionDeduplicator.tryAdd(q, fingerprints, collected)) {
                         continue;
                     }
-                    collected.add(q);
                     if (collected.size() >= totalCount) {
                         return new ArrayList<>(collected.subList(0, totalCount));
                     }
@@ -152,11 +150,9 @@ public class QuestionGenerateService {
                 ChunkGenerateResult fill = generateExactCount(
                         longest, totalCount - collected.size(), allowed, score, tag, collected, true);
                 for (GeneratedQuestionDto q : fill.getQuestions()) {
-                    String key = q.getContent().replaceAll("\\s+", "");
-                    if (!seenContents.add(key)) {
+                    if (!QuestionDeduplicator.tryAdd(q, fingerprints, collected)) {
                         continue;
                     }
-                    collected.add(q);
                     if (collected.size() >= totalCount) {
                         break;
                     }
@@ -229,7 +225,12 @@ public class QuestionGenerateService {
                                                    List<GeneratedQuestionDto> globalAlready,
                                                    boolean strict) {
         List<GeneratedQuestionDto> collected = new ArrayList<>();
-        Set<String> seenContents = new LinkedHashSet<>();
+        Set<String> fingerprints = QuestionDeduplicator.emptyFingerprintSet();
+        if (globalAlready != null) {
+            for (GeneratedQuestionDto q : globalAlready) {
+                fingerprints.add(QuestionDeduplicator.fingerprint(q));
+            }
+        }
         TokenUsage usage = new TokenUsage();
         Exception last = null;
 
@@ -248,11 +249,12 @@ public class QuestionGenerateService {
                 List<GeneratedQuestionDto> parsed = parseQuestions(chat.getContent());
                 List<GeneratedQuestionDto> valid = normalizeAndValidate(parsed, allowed, score, tag, ask);
                 for (GeneratedQuestionDto q : valid) {
-                    String key = q.getContent().replaceAll("\\s+", "");
-                    if (!seenContents.add(key)) {
+                    if (QuestionDeduplicator.conflictsWith(q, globalAlready)) {
                         continue;
                     }
-                    collected.add(q);
+                    if (!QuestionDeduplicator.tryAdd(q, fingerprints, collected)) {
+                        continue;
+                    }
                     if (collected.size() >= count) {
                         break;
                     }
